@@ -1,0 +1,34 @@
+# Copy this file to config.ini and fill in local paths. config.ini is intentionally ignored.
+# Leave SDK_DIR empty to try ANDROID_HOME, ANDROID_SDK_ROOT, then PATH automatically.
+SDK_DIR=
+# Optional. If empty, the newest directory under SDK_DIR\build-tools is used.
+BUILD_TOOLS_VERSION=
+# Optional. Defaults to tools\apktool.jar (Apktool 2.7).
+APKTOOL_JAR=tools\apktool.jar
+
+# Signing tools. Relative paths are resolved from this tool directory.
+ZIPALIGN_PATH=tools\zipalign.exe
+# Leave V1_JARSIGNER_PATH empty to use jarsigner.exe from PATH or JAVA_HOME.
+V1_JARSIGNER_PATH=
+# Leave V2/V3_APKSIGNER_PATH empty to auto-discover it from the Android SDK or PATH.
+V2_APKSIGNER_PATH=
+V3_APKSIGNER_PATH=
+
+# V1 signing. V1 uses jarsigner.exe and this dedicated certificate configuration.
+V1_KEYSTORE_PATH=
+V1_KEYSTORE_ALIAS=
+V1_KEYSTORE_PASSWORD=
+# Leave empty to reuse V1_KEYSTORE_PASSWORD.
+V1_KEY_PASSWORD=
+
+# V2 signing. This creates V1 + V2 signatures with apksigner.
+V2_KEYSTORE_PATH=
+V2_KEYSTORE_ALIAS=
+V2_KEYSTORE_PASSWORD=
+V2_KEY_PASSWORD=
+
+# V3 signing. This creates V1 + V2 + V3 signatures with apksigner.
+V3_KEYSTORE_PATH=
+V3_KEYSTORE_ALIAS=
+V3_KEYSTORE_PASSWORD=
+V3_KEY_PASSWORD=

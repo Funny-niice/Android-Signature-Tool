@@ -1,0 +1,14 @@
+# Local Android signing configuration and generated artifacts
+config.ini
+output/
+logs/
+temp/
+keystores/
+private/
+archive/
+apktool_project_ascii/
+
+# Only the active portable tools are versioned.
+tools/*
+!tools/apktool.jar
+!tools/zipalign.exe
