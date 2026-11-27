@@ -1,7 +1,8 @@
-# Copy this file to config.ini and fill in local paths. config.ini is intentionally ignored.
+# Copy this file to config.ini, save as UTF-8, and fill in local paths. config.ini is intentionally ignored.
+# Values are literal; do not quote passwords or escape !, %, &, or =.
 # Leave SDK_DIR empty to try ANDROID_HOME, ANDROID_SDK_ROOT, then PATH automatically.
 SDK_DIR=
-# Optional. If empty, the newest directory under SDK_DIR\build-tools is used.
+# Optional. If empty, versions are sorted numerically, with stable releases before previews.
 BUILD_TOOLS_VERSION=
 # Optional. Defaults to tools\apktool.jar (Apktool 2.7).
 APKTOOL_JAR=tools\apktool.jar

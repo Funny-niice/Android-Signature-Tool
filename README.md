@@ -1,12 +1,26 @@
 # Android Signature Tool
 
-这是一个 Windows 批处理版 APK 反编译、回编译与签名工具。推荐直接运行 `apk_tool.bat`；它会启动中文界面并调用 ASCII 核心 `apk_tool_core.bat`。`apk处理工具_已修复.bat` 仍保留为兼容入口。默认使用 `tools\apktool.jar`（Apktool 2.7）与根目录的 `framework`。如需改用其他版本，可在本机 `config.ini` 中设置 `APKTOOL_JAR`。
+Windows APK 反编译、回编译与 V1/V2/V3 签名工具，提供中文单键菜单和命令行入口。默认使用随项目提供的 Apktool 2.7、zipalign 和本地 framework。
 
-旧的启动与辅助脚本已移至 `archive\retired-launchers\`；历史备份位于 `archive\scripts\`，不参与正常运行。
+## 快速开始
+
+1. 安装 Windows PowerShell 5.1 和 Java，并确保 `java.exe` 位于 `PATH`。V1 签名需要 JDK 的 `jarsigner.exe`，V2/V3 签名需要 Android SDK Build-Tools 的 `apksigner`。
+2. 将 `config.ini.example` 复制为 `config.ini`，按需填写工具路径和各签名方式的证书信息，以 UTF-8 保存。只做反编译或回编译时可不配置证书。
+3. 双击 `apk_tool.bat`。主菜单、签名子菜单及 Y/N 确认按单键立即执行；输入或拖入文件、目录路径后按回车。
+4. 生成结果在 `output`，执行日志在 `logs`。菜单选项 4 或 `--check` 可检查依赖。
+
+两个 BAT 入口的功能相同，日常使用主入口即可：
+
+| 文件 | 用途 |
+| --- | --- |
+| `apk_tool.bat` | 推荐主入口，转交给启动器 |
+| `apk_tool_core.bat` | 兼容启动器，调用 PowerShell 并返回退出码 |
+| `apk_tool.ps1` | 配置解析、工具发现、编译签名和菜单逻辑 |
+| `ui_zh.ps1` | 中文菜单和提示文本 |
 
 ## 配置
 
-首次使用时，将 `config.ini.example` 复制为本机的 `config.ini`，再填写 Android SDK、构建工具、证书路径、别名和口令。`config.ini` 已在 `.gitignore` 中排除，模板不含私密数据。
+首次使用时，将 `config.ini.example` 复制为本机的 `config.ini`，以 UTF-8 保存，再填写 Android SDK、构建工具、证书路径、别名和口令。配置只在第一个 `=` 处分隔；口令中的 `!`、`%`、`&`、`=` 均按原样读取，不需要添加引号。`config.ini` 已在 `.gitignore` 中排除，模板不含私密数据。
 
 最小配置示例（路径可使用相对项目根目录的写法）：
 
@@ -23,37 +37,82 @@ V1_KEY_PASSWORD=填写私钥密码
 
 若仓库密码与私钥密码一致，`V1_KEY_PASSWORD` 可以留空。V2 和 V3 分别填写同结构的 `V2_*`、`V3_*` 项；`V2_APKSIGNER_PATH`、`V3_APKSIGNER_PATH` 可指向 Android SDK Build-Tools 中的 `apksigner.bat`。`SDK_DIR` 与 `BUILD_TOOLS_VERSION` 可用于统一指定 SDK 位置和版本。
 
-签名时，脚本按以下顺序查找 Build-Tools：`config.ini` 的 `SDK_DIR`（可指定 `BUILD_TOOLS_VERSION`）、`ANDROID_HOME`、`ANDROID_SDK_ROOT`、`PATH`；`zipalign.exe` 最后回退到 `tools\zipalign.exe`。若查找失败，错误信息和日志会列出已检查的位置。
+明确配置的 `ZIPALIGN_PATH`、`V1_JARSIGNER_PATH`、`V2/V3_APKSIGNER_PATH` 优先，路径无效时直接报错。未配置的 Build-Tools 从 `SDK_DIR`（可指定 `BUILD_TOOLS_VERSION`）查找；未设置 `SDK_DIR` 时依次查找 `ANDROID_HOME`、`ANDROID_SDK_ROOT`，之后查找 `PATH`；`zipalign.exe` 最后回退到 `tools\zipalign.exe`。SDK 版本按数字排序，稳定版优先于预览版。标准 `apksigner.bat` 通过其相邻的 `apksigner.jar` 执行，避免 SDK 批处理启动器再次展开路径中的 `%`。
 
 签名信息统一写入 `config.ini`：V1、V2、V3 分别使用 `V1_*`、`V2_*`、`V3_*` 配置项。V1 使用 `jarsigner.exe` 和 `V1_KEYSTORE_*`；V2/V3 使用 `apksigner` 及各自的证书配置。`config.ini` 包含明文口令，已在 `.gitignore` 中排除，切勿共享或提交。
 
-## 使用
+## 命令行与签名方式
 
-运行前需安装可在 `PATH` 中找到的 Java；V1 签名需要 JDK 提供的 `jarsigner.exe`，V2/V3 签名需要 Android SDK Build-Tools 提供的 `apksigner`。双击 `apk_tool.bat` 使用反编译、回编译和 V1/V2/V3 签名菜单。也可使用：
+在项目目录的 cmd 中运行：
 
 ```bat
 apk_tool.bat --check
-apk_tool.bat --decode "D:\\input.apk"
-apk_tool.bat --build "D:\\decoded"
-apk_tool.bat --sign-v1 "D:\\unsigned.apk"
-apk_tool.bat --sign-v2 "D:\\unsigned.apk"
-apk_tool.bat --sign-v3 "D:\\unsigned.apk"
+apk_tool.bat --help
+apk_tool.bat --decode "D:\input.apk"
+apk_tool.bat --build "D:\decoded"
+apk_tool.bat --sign-v1 "D:\unsigned.apk"
+apk_tool.bat --sign-v2 "D:\unsigned.apk"
+apk_tool.bat --sign-v3 "D:\unsigned.apk"
 ```
 
-签名菜单的选项与配置一一对应：选项 1 使用 V1 `jarsigner`；选项 2 使用 V1+V2 `apksigner`；选项 3 使用 V1+V2+V3 `apksigner`。
+PowerShell 中调用时在命令前加 `.\`（例如 `.\apk_tool.bat --check`）。
 
-`--check` 只探测依赖，不会修改 APK。所有解包目录、回编译 APK 和签名 APK 都放到 `output` 下，文件名带毫秒级时间戳；若仍发生同名冲突会追加编号。反编译成功后会自动在资源管理器打开生成目录。脚本不会删除或覆盖用户输入的 APK，也不会删除任何已有签名文件。对齐中间文件只创建于 `temp\\sign_*`，完成或失败时仅清理该脚本本次创建的临时目录。
+| 菜单 / 命令 | 实际签名方案 | 配置前缀 |
+| --- | --- | --- |
+| 1 / `--sign-v1` | V1，使用 jarsigner | `V1_*` |
+| 2 / `--sign-v2` | V1 + V2，使用 apksigner | `V2_*` |
+| 3 / `--sign-v3` | V1 + V2 + V3，使用 apksigner | `V3_*` |
 
-## 日志与迁移
+程序内部保留路径和口令中的特殊字符，但调用它的 shell 仍会先解析命令。直接在 cmd 键入含 `%NAME%` 的路径时会发生变量展开；此类路径可通过交互菜单输入。
 
-每次启动都会创建 `logs\\时间戳.log`，菜单会显示本次日志路径。日志记录各主步骤、命令结果和错误；签名命令的口令不会写入日志。
+`--check` 分别报告反编译/回编译、V1、V1+V2、V1+V2+V3 的工具文件是否存在；任一组缺失时返回非零。它不验证证书或口令。实际编译、签名或签名验证失败也会返回非零。
 
-密钥与证书集中在 `keystores\`；含有旧敏感记录的说明文件集中在 `private\legacy_notes\`。两者均已在 `.gitignore` 中排除，且未被删除或改写。
+## 输出与文件保护
 
-## 目录结构
+所有结果放在 `output`，以 `app.apk` 为例：
+
+| 操作 | 输出名称 |
+| --- | --- |
+| 反编译 | `app_decoded` |
+| 回编译 | `app_rebuilt.apk` |
+| 签名 | `app_signed_v1.apk`、`app_signed_v2.apk` 或 `app_signed_v3.apk` |
+
+同名时追加 `_1`、`_2` 等编号。连续处理会移除末尾已有的操作标记、旧版时间戳和编号，避免名称逐步变长；原始名称恰好以这些标记结尾时也按同一规则处理。已有文件不会自动改名。
+
+工具按单人本地操作设计。它保留输入 APK 和已有签名文件，反编译成功后打开结果目录；签名对齐中间文件只写入本次创建的 `temp\sign_<GUID>`，成功或失败后清理。`--check` 不修改 APK。
+
+## 日志与中文路径
+
+每次启动都会创建 `logs\时间戳_随机标识.log`，菜单显示本次日志路径。日志记录工具输出、退出码和错误；口令通过环境变量传给签名工具，写日志时也会过滤配置口令。
+
+Apktool 2.7 的 Windows aapt 对部分中文路径支持不完整。回编译遇到非 ASCII 路径时，脚本会复制工作目录和 framework 到系统临时目录中的独立 ASCII 目录，检查生成 APK 的二进制 Manifest 文件头后再移回 `output`，最后清理工作副本。这需要额外的临时磁盘空间；若系统临时路径包含中文，则尝试使用 `PUBLIC` 目录。该检查不能代替真实设备安装和启动测试。
+
+## 验证
+
+不需要用户证书的隔离回归及单键菜单测试：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/regression.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/menu_input.ps1
+```
+
+真实 APK 流程测试需要 SDK Build-Tools 29.0.2、Android 28 平台和 JDK（默认读取 `JAVA_HOME`）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/integration.ps1 -SdkDir "D:\Android\Sdk"
+```
+
+集成测试在系统临时目录生成独立 APK 和两天有效的测试证书，不使用本机 `config.ini` 或用户证书。它检查真实反编译、回编译、三种签名及证书指纹、失败退出码、重名保护、输入哈希、临时目录清理和日志口令过滤，不自动安装到设备。
+
+测试成功后自动清理产物；失败时保留现场并输出 `ARTIFACTS` 路径。需要保留成功产物时，在集成测试命令末尾加 `-KeepArtifacts`。检查完成后可删除对应的 `apk-integration-<GUID>` 测试目录。
+
+已在 Windows PowerShell 5.1、JDK 8、SDK Build-Tools 29.0.2 下验证上述流程。设备安装与启动、其他工具版本的兼容性需另行验证。
+
+## 目录与本机文件
 
 ```text
 tools/       apktool 与 zipalign
+tests/       隔离回归、单键菜单和真实 APK 流程测试
 keystores/   本地签名证书与密钥（不提交）
 archive/     历史脚本与已退役入口
 private/     含敏感信息的旧记录（不提交）
@@ -62,3 +121,7 @@ output/      生成的 APK 与反编译目录
 logs/        运行日志
 temp/        签名临时文件
 ```
+
+`config.ini`、证书、私密记录、历史归档、日志、输出和临时目录均不提交 Git。版本库只保留默认 `tools/apktool.jar` 和 `tools/zipalign.exe`；本机备用工具可通过配置使用。
+
+`archive/retired-launchers/`、`archive/scripts/` 保存本机旧入口和历史脚本；`archive/validation-artifacts/` 保存旧验证 APK。它们不参与正常运行。`private/legacy_notes/` 中的敏感旧说明和 `keystores/` 中的用户证书应继续保留在本机。
