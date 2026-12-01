@@ -12,3 +12,6 @@ apktool_project_ascii/
 tools/*
 !tools/apktool.jar
 !tools/zipalign.exe
+
+# Local agent collaboration configuration
+.agents/

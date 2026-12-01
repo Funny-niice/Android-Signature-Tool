@@ -9,7 +9,7 @@ try {
 . $env:APK_MENU_TEST_ENGINE
 function UI { param($Key, $Value) }
 function Read-Host { return 'fake.apk' }
-function Decode-Apk { param($Path) Write-Host 'DECODE'; return 'decoded' }
+function Decode-Apk { param($Path, [switch]$OpenOutput) if (-not $OpenOutput) { throw 'Menu must open decoded output' }; Write-Host 'DECODE'; return 'decoded' }
 function Build-Apk { param($Path) Write-Host 'BUILD' }
 function Sign-Apk { param($Path, $Mode) Write-Host "SIGN:$Mode" }
 function Check-Dependencies { Write-Host 'CHECK'; return 0 }

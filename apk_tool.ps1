@@ -45,8 +45,14 @@ function Resolve-BuildTools([int]$Mode) {
     # An explicit invalid path must fail rather than silently select another tool.
     if ($zip) { $zip = Require-File $zip 'configured zipalign' }
     if ($signer) { $signer = Require-File $signer 'configured apksigner' }
-    $sdkRoots = if ($script:Config.SDK_DIR) { @(Local-Path $script:Config.SDK_DIR) } else { @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT) | Where-Object { $_ } }
+    $sdkRoots = @(if ($script:Config.SDK_DIR) { Local-Path $script:Config.SDK_DIR } else { @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT) | Where-Object { $_ } })
+    $needsBuildTools = -not $zip -or ($Mode -ge 2 -and -not $signer)
+    if ($needsBuildTools -and $script:Config.SDK_DIR -and -not (Test-Path -LiteralPath $sdkRoots[0] -PathType Container)) {
+        throw "Missing configured SDK_DIR: $($sdkRoots[0])"
+    }
+    $versionFound = $false
     foreach ($sdk in $sdkRoots) {
+        if (-not $needsBuildTools) { break }
         $buildRoot = Join-Path $sdk 'build-tools'
         $versions = if ($script:Config.BUILD_TOOLS_VERSION) {
             @(Join-Path $buildRoot $script:Config.BUILD_TOOLS_VERSION)
@@ -58,10 +64,14 @@ function Resolve-BuildTools([int]$Mode) {
                 ForEach-Object FullName)
         } else { @() }
         foreach ($version in $versions) {
+            if (Test-Path -LiteralPath $version -PathType Container) { $versionFound = $true }
             if (-not $zip -and (Test-Path -LiteralPath "$version\zipalign.exe" -PathType Leaf)) { $zip = "$version\zipalign.exe" }
             if (-not $signer -and (Test-Path -LiteralPath "$version\apksigner.bat" -PathType Leaf)) { $signer = "$version\apksigner.bat" }
             if ($zip -and $signer) { break }
         }
+    }
+    if ($needsBuildTools -and $script:Config.BUILD_TOOLS_VERSION -and -not $versionFound) {
+        throw "Missing configured BUILD_TOOLS_VERSION: $($script:Config.BUILD_TOOLS_VERSION)"
     }
     if (-not $zip) { $zip = Find-Program 'zipalign.exe' }
     if (-not $signer) { $signer = Find-Program 'apksigner.bat' }
@@ -88,6 +98,9 @@ function Invoke-Tool([string]$Tool, [string[]]$ToolArguments) {
     $global:LASTEXITCODE = $null
     try {
         if ([IO.Path]::GetExtension($Tool) -in @('.bat', '.cmd')) {
+            foreach ($value in (@($Tool) + @($ToolArguments))) {
+                if ($value -match '["\r\n]') { throw 'Batch tool paths and arguments cannot contain double quotes or newlines.' }
+            }
             # Expand environment placeholders once, with delayed expansion off; never CALL user data.
             $saved = @{ APK_TOOL_EXEC = $env:APK_TOOL_EXEC }
             $env:APK_TOOL_EXEC = $Tool
@@ -132,7 +145,14 @@ function Apktool-Path {
     if (-not (Test-Path -LiteralPath "$script:Root\framework" -PathType Container)) { throw 'Missing local framework directory.' }
     return Require-File $path 'Apktool JAR'
 }
-function Require-Java { return Require-File (Find-Program 'java.exe') 'java.exe on PATH' }
+function Require-Java {
+    $path = Find-Program 'java.exe'
+    if (-not $path -and $env:JAVA_HOME) { $path = Join-Path $env:JAVA_HOME 'bin\java.exe' }
+    return Require-File $path 'java.exe (PATH or JAVA_HOME)'
+}
+function Normalize-InputPath([string]$Path) {
+    return [IO.Path]::GetFullPath($Path.Trim().Trim('"'))
+}
 function Require-Apk([string]$Path) {
     $null = Require-File $Path 'APK'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -149,21 +169,24 @@ function Require-Apk([string]$Path) {
         } finally { $stream.Dispose() }
     } finally { $zip.Dispose() }
 }
-function Decode-Apk([string]$InputPath) {
-    $inputFile = Require-File ([IO.Path]::GetFullPath($InputPath.Trim('"'))) 'input APK'
+function Decode-Apk([string]$InputPath, [switch]$OpenOutput) {
+    $inputFile = Require-File (Normalize-InputPath $InputPath) 'input APK'
     $jar = Apktool-Path
     $output = Unique-Output ((Base-Name ([IO.Path]::GetFileNameWithoutExtension($inputFile))) + '_decoded') $true
     Invoke-Tool (Require-Java) @('-jar', $jar, 'd', '-p', "$script:Root\framework", '-o', $output, $inputFile)
     if (-not (Test-Path -LiteralPath $output -PathType Container)) { throw 'Apktool returned success without a decoded directory.' }
     Write-Host "Decoded: $output"
-    Start-Process explorer.exe -ArgumentList ('"' + $output + '"')
+    if ($OpenOutput) { Start-Process explorer.exe -ArgumentList ('"' + $output + '"') }
     return $output
 }
 function Build-Apk([string]$InputPath) {
-    $directory = [IO.Path]::GetFullPath($InputPath.Trim('"')).TrimEnd('\')
+    $directory = Normalize-InputPath $InputPath
+    $root = [IO.Path]::GetPathRoot($directory)
+    if ($directory.Length -gt $root.Length) { $directory = $directory.TrimEnd('\') }
     if (-not (Test-Path -LiteralPath $directory -PathType Container)) { throw "Missing input directory: $directory" }
     $jar = Apktool-Path
-    $output = Unique-Output ((Base-Name (Split-Path $directory -Leaf)) + '_rebuilt.apk')
+    $name = if ($directory -eq $root) { 'root' } else { Split-Path $directory -Leaf }
+    $output = Unique-Output ((Base-Name $name) + '_rebuilt.apk')
     $stage = $null
     try {
         $buildDirectory = $directory
@@ -195,7 +218,7 @@ function Build-Apk([string]$InputPath) {
     return $output
 }
 function Sign-Apk([string]$InputPath, [int]$Mode) {
-    $inputFile = Require-File ([IO.Path]::GetFullPath($InputPath.Trim('"'))) 'input APK'
+    $inputFile = Require-File (Normalize-InputPath $InputPath) 'input APK'
     Require-Apk $inputFile
     $tools = Resolve-BuildTools $Mode
     $prefix = "V${Mode}_"
@@ -213,18 +236,22 @@ function Sign-Apk([string]$InputPath, [int]$Mode) {
     try {
         New-Item -ItemType Directory -Path $temp -ErrorAction Stop | Out-Null
         $aligned = Join-Path $temp 'aligned.apk'
-        Invoke-Tool $tools.Zipalign @('-v', '-p', '4', $inputFile, $aligned)
+        $signed = Join-Path $temp 'signed.apk'
+        $verified = Join-Path $temp 'verified.apk'
         $env:APK_TOOL_STORE_PASSWORD = $storePassword
         $env:APK_TOOL_KEY_PASSWORD = $keyPassword
         if ($Mode -eq 1) {
-            Invoke-Tool $jarsigner @('-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', '-keystore', $keystore, '-storepass:env', 'APK_TOOL_STORE_PASSWORD', '-keypass:env', 'APK_TOOL_KEY_PASSWORD', '-signedjar', $output, $aligned, $alias)
-            Invoke-Tool $jarsigner @('-verify', $output)
+            Invoke-Tool $jarsigner @('-sigalg', 'SHA256withRSA', '-digestalg', 'SHA-256', '-keystore', $keystore, '-storepass:env', 'APK_TOOL_STORE_PASSWORD', '-keypass:env', 'APK_TOOL_KEY_PASSWORD', '-signedjar', $signed, $inputFile, $alias)
+            Invoke-Tool $tools.Zipalign @('-v', '-p', '4', $signed, $verified)
+            Invoke-Tool $jarsigner @('-verify', $verified)
         } else {
+            Invoke-Tool $tools.Zipalign @('-v', '-p', '4', $inputFile, $aligned)
             $v3 = if ($Mode -eq 3) { 'true' } else { 'false' }
-            Invoke-Tool $tools.Apksigner @('sign', '--ks', $keystore, '--ks-key-alias', $alias, '--ks-pass', 'env:APK_TOOL_STORE_PASSWORD', '--key-pass', 'env:APK_TOOL_KEY_PASSWORD', '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true', '--v3-signing-enabled', $v3, '--out', $output, $aligned)
-            Invoke-Tool $tools.Apksigner @('verify', '--verbose', '--print-certs', $output)
+            Invoke-Tool $tools.Apksigner @('sign', '--ks', $keystore, '--ks-key-alias', $alias, '--ks-pass', 'env:APK_TOOL_STORE_PASSWORD', '--key-pass', 'env:APK_TOOL_KEY_PASSWORD', '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true', '--v3-signing-enabled', $v3, '--out', $verified, $aligned)
+            Invoke-Tool $tools.Apksigner @('verify', '--verbose', '--print-certs', $verified)
         }
-        $null = Require-File $output 'signed APK'
+        $null = Require-File $verified 'signed APK'
+        Move-Item -LiteralPath $verified -Destination $output
         Write-Host "Signed: $output"
         return $output
     } finally {
@@ -275,7 +302,7 @@ function Show-Menu {
         try {
             switch (Read-Choice '12345') {
                 '1' { UI decode_intro; $path = Read-Host; if ($path) {
-                    $decoded = Decode-Apk $path
+                    $decoded = Decode-Apk $path -OpenOutput
                     UI build_now_prompt
                     if ((Read-Choice 'YN') -eq 'Y') { $null = Build-Apk $decoded }
                 } }

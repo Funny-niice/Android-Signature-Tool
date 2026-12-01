@@ -15,8 +15,6 @@ $script:Secrets = @('Test !%PATH%&=123' + [char]0x6D4B + [char]0x8BD5)
 $oldPassword = $env:APK_TEST_PASSWORD
 $env:APK_TEST_PASSWORD = $script:Secrets[0]
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
-# Decoding normally opens Explorer; avoid opening test folders during automated checks.
-function Start-Process { param($FilePath, $ArgumentList) }
 $succeeded = $false
 try {
     foreach ($directory in @('tools', 'framework', 'output', 'temp')) {
@@ -95,6 +93,7 @@ try {
         Invoke-Tool "$work\apk_tool.bat" @("--sign-v$mode", $rebuilt)
         $signed = Join-Path $work "output\sample_signed_v$mode.apk"
         Assert (Test-Path -LiteralPath $signed -PathType Leaf) "Missing V$mode output"
+        Invoke-Tool "$buildTools\zipalign.exe" @('-c', '-v', '4', $signed)
         $verification = & "$JdkHome\bin\java.exe" -jar "$buildTools\lib\apksigner.jar" verify --verbose --print-certs $signed 2>&1
         Assert ($LASTEXITCODE -eq 0) "Independent V$mode verification failed"
         $text = $verification -join [Environment]::NewLine
@@ -128,7 +127,20 @@ try {
     $alignFailure = Join-Path $work 'align-failure.bat'
     [IO.File]::WriteAllText($alignFailure, "@echo off`r`nexit /b 6`r`n")
     $verifyFailure = Join-Path $work 'verify-failure.bat'
-    [IO.File]::WriteAllText($verifyFailure, "@echo off`r`nif /i `"%~1`"==`"verify`" exit /b 8`r`nexit /b 0`r`n")
+    $verifyFailureScript = @'
+@echo off
+if /i "%~1"=="verify" exit /b 8
+:scan
+if "%~1"=="" exit /b 9
+if "%~1"=="--out" goto output
+shift
+goto scan
+:output
+shift
+echo candidate > "%~1"
+exit /b 0
+'@
+    [IO.File]::WriteAllText($verifyFailure, $verifyFailureScript.Replace("`r", '').Replace("`n", "`r`n"))
     $failureCases = @(
         @('--sign-v1', 'V1_JARSIGNER_PATH=missing.exe'),
         @('--sign-v2', 'V2_APKSIGNER_PATH=missing.bat'),
@@ -138,10 +150,13 @@ try {
     )
     foreach ($case in $failureCases) {
         [IO.File]::WriteAllLines((Join-Path $work 'config.ini'), @($configLines) + @($case[1]))
+        $outputsBefore = @(Get-ChildItem -LiteralPath "$work\output" -File | ForEach-Object Name)
         $failed = $false
         $callArguments = if ($case[0] -eq '--check') { @('--check') } else { @($case[0], $rebuilt) }
         try { Invoke-Tool "$work\apk_tool.bat" $callArguments } catch { $failed = $true }
         Assert $failed "Failure returned success: $($case[1])"
+        $outputsAfter = @(Get-ChildItem -LiteralPath "$work\output" -File | ForEach-Object Name)
+        Assert (-not (Compare-Object $outputsBefore $outputsAfter)) 'Failed signing left an output APK'
     }
     [IO.File]::WriteAllLines((Join-Path $work 'config.ini'), $configLines)
     $failureLog = [IO.File]::ReadAllText($script:LogFile)

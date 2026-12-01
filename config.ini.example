@@ -1,6 +1,8 @@
 # Copy this file to config.ini, save as UTF-8, and fill in local paths. config.ini is intentionally ignored.
 # Values are literal; do not quote passwords or escape !, %, &, or =.
 # Leave SDK_DIR empty to try ANDROID_HOME, ANDROID_SDK_ROOT, then PATH automatically.
+# Explicit missing SDK_DIR or BUILD_TOOLS_VERSION fails when SDK tool discovery is needed.
+# Complete explicit tool paths take priority and skip SDK discovery.
 SDK_DIR=
 # Optional. If empty, versions are sorted numerically, with stable releases before previews.
 BUILD_TOOLS_VERSION=

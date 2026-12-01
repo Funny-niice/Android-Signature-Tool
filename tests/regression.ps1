@@ -59,6 +59,15 @@ try {
     $script:Config.V2_APKSIGNER_PATH = 'chosen.bat'
     $tools = Resolve-BuildTools 2
     Assert ($tools.Zipalign -eq "$scratch\chosen.exe" -and $tools.Apksigner -eq "$scratch\chosen.bat") 'Explicit tools overwritten'
+    $script:Config.SDK_DIR = 'missing-sdk'
+    $script:Config.BUILD_TOOLS_VERSION = 'missing-version'
+    $null = Resolve-BuildTools 2
+    $script:Config.Remove('ZIPALIGN_PATH')
+    Assert-Throws { Resolve-BuildTools 2 } 'Invalid explicit SDK accepted'
+    $script:Config.SDK_DIR = 'sdk'
+    Assert-Throws { Resolve-BuildTools 2 } 'Invalid explicit version accepted'
+    $script:Config.Remove('SDK_DIR')
+    $script:Config.Remove('BUILD_TOOLS_VERSION')
     $script:Config.V2_APKSIGNER_PATH = 'missing.bat'
     Assert-Throws { Resolve-BuildTools 2 } 'Invalid signer path accepted'
     $script:Config.V1_JARSIGNER_PATH = 'missing.exe'
@@ -67,6 +76,14 @@ try {
     $env:ANDROID_SDK_ROOT = ''
     $env:JAVA_HOME = ''
     $env:PATH = "$env:SystemRoot\System32"
+    $javaHome = Join-Path $scratch 'jdk'
+    New-Item -ItemType Directory -Path "$javaHome\bin" | Out-Null
+    New-Item -ItemType File -Path "$javaHome\bin\java.exe" | Out-Null
+    $env:JAVA_HOME = $javaHome
+    Assert ((Require-Java) -eq "$javaHome\bin\java.exe") 'JAVA_HOME fallback failed'
+    $env:JAVA_HOME = "$scratch\missing-jdk"
+    Assert-Throws { Require-Java } 'Missing JAVA_HOME executable accepted'
+    $env:JAVA_HOME = ''
     $script:Config = @{}
     New-Item -ItemType File -Path "$scratch\tools\zipalign.exe", "$scratch\tools\apktool.jar" | Out-Null
     Assert-Throws { Resolve-BuildTools 2 } 'Missing apksigner accepted'
@@ -79,11 +96,85 @@ try {
     [IO.File]::WriteAllText($fake, "@echo off" + [Environment]::NewLine + 'echo "%~1"' + [Environment]::NewLine + 'exit /b 7')
     Assert-Throws { Invoke-Tool $fake @('arg!%PATH%&=value') } 'Child failure reported success'
     Assert (([IO.File]::ReadAllText($script:LogFile)).Contains('arg!%PATH%&=value')) 'Batch argument characters changed'
+    $safeBatch = Join-Path $scratch 'marker.cmd'
+    $marker = Join-Path $scratch 'executed.txt'
+    [IO.File]::WriteAllText($safeBatch, "@echo off`r`necho executed > `"$marker`"`r`n")
+    foreach ($argument in @('bad"argument', "bad`rargument", "bad`nargument")) {
+        Assert-Throws { Invoke-Tool $safeBatch @($argument) } 'Unsafe batch argument accepted'
+        Assert (-not (Test-Path -LiteralPath $marker)) 'Unsafe batch was executed'
+    }
+    foreach ($tool in @('bad"tool.cmd', "bad`rtool.bat", "bad`ntool.cmd")) {
+        Assert-Throws { Invoke-Tool $tool @('safe') } 'Unsafe batch path accepted'
+    }
     $env:ANDROID_HOME = ''
     $env:ANDROID_SDK_ROOT = ''
     $script:Config = @{ V1_JARSIGNER_PATH = "$env:JAVA_HOME\bin\jarsigner.exe"; V2_APKSIGNER_PATH = "$scratch\chosen.bat"; V3_APKSIGNER_PATH = "$scratch\chosen.bat" }
     Assert ((Check-Dependencies) -eq 0) 'Complete dependencies rejected'
-    Write-Output 'PASS: configuration, secrets, 11 names, collisions, tool priority, versions, missing dependencies, child failures and batch arguments.'
+    # Exercise workflow entry points with deterministic tools and no user certificates.
+    $inputApk = Join-Path $scratch 'sample.apk'
+    [IO.File]::WriteAllText($inputApk, 'test APK')
+    $project = Join-Path $scratch 'project'
+    New-Item -ItemType Directory -Path $project | Out-Null
+    Assert ((Normalize-InputPath ('  "' + $inputApk + '"  ')) -eq $inputApk) 'Quoted spaced path changed'
+    $driveRoot = [IO.Path]::GetPathRoot($scratch)
+    Assert ((Normalize-InputPath (' "' + $driveRoot + '" ')) -eq $driveRoot) 'Drive root changed'
+    function Require-Java { return 'java.exe' }
+    function Require-Apk { param($Path) }
+    function Resolve-Jarsigner { return 'jarsigner.exe' }
+    function Resolve-BuildTools { param($Mode) return @{ Zipalign = 'zipalign.exe'; Apksigner = 'apksigner.exe' } }
+    $script:Opened = 0
+    function Start-Process { param($FilePath, $ArgumentList) $script:Opened++ }
+    $script:Calls = @()
+    $script:FailVerify = $false
+    function Invoke-Tool {
+        param($Tool, $ToolArguments)
+        $script:Calls += ,@($Tool, @($ToolArguments))
+        $operation = $ToolArguments[0]
+        if ($operation -in @('verify', '-verify')) {
+            Assert (Test-Path -LiteralPath $ToolArguments[-1]) 'Verification candidate missing'
+            if ($script:FailVerify) { throw 'Injected verification failure' }
+            return
+        }
+        if ($operation -eq '-jar' -and $ToolArguments[2] -eq 'd') {
+            New-Item -ItemType Directory -Path $ToolArguments[6] | Out-Null
+            return
+        }
+        $outputIndex = [array]::IndexOf($ToolArguments, '-o')
+        if ($outputIndex -lt 0) { $outputIndex = [array]::IndexOf($ToolArguments, '-signedjar') }
+        if ($outputIndex -lt 0) { $outputIndex = [array]::IndexOf($ToolArguments, '--out') }
+        $destination = if ($outputIndex -ge 0) { $ToolArguments[$outputIndex + 1] } else { $ToolArguments[-1] }
+        [IO.File]::WriteAllText($destination, 'candidate')
+    }
+    $null = Decode-Apk ('  "' + $inputApk + '"  ')
+    Assert ($script:Opened -eq 0) 'Default decode opened Explorer'
+    $null = Decode-Apk $inputApk -OpenOutput
+    Assert ($script:Opened -eq 1) 'Interactive decode did not open Explorer'
+    $null = Build-Apk ('  "' + $project + '\"  ')
+    $null = Build-Apk $driveRoot
+    Assert ($script:Calls[-1][1][-1] -eq $driveRoot) 'Build stripped drive root separator'
+    foreach ($mode in 1..3) {
+        $script:Config = @{
+            "V${mode}_KEYSTORE_PATH" = $inputApk
+            "V${mode}_KEYSTORE_ALIAS" = 'test'
+            "V${mode}_KEYSTORE_PASSWORD" = 'test-password'
+        }
+        $script:Calls = @()
+        $script:FailVerify = $false
+        $result = Sign-Apk ('  "' + $inputApk + '"  ') $mode
+        Assert (Test-Path -LiteralPath $result) "V$mode output missing"
+        $expected = if ($mode -eq 1) { 'jarsigner.exe,zipalign.exe,jarsigner.exe' } else { 'zipalign.exe,apksigner.exe,apksigner.exe' }
+        Assert (($script:Calls | ForEach-Object { $_[0] }) -join ',' -eq $expected) "V$mode tool order incorrect"
+        Assert ($script:Calls[-1][1][-1] -like "$scratch\temp\sign_*\verified.apk") 'Verification used final output'
+        $hash = (Get-FileHash -LiteralPath $result).Hash
+        $before = @(Get-ChildItem -LiteralPath "$scratch\output" | ForEach-Object Name)
+        $script:FailVerify = $true
+        Assert-Throws { Sign-Apk $inputApk $mode } "V$mode verification failure accepted"
+        $after = @(Get-ChildItem -LiteralPath "$scratch\output" | ForEach-Object Name)
+        Assert (-not (Compare-Object $before $after)) "V$mode failure left output"
+        Assert ((Get-FileHash -LiteralPath $result).Hash -eq $hash) 'Existing signed APK changed'
+        Assert (@(Get-ChildItem -LiteralPath "$scratch\temp").Count -eq 0) 'Signing temp left behind'
+    }
+    Write-Output 'PASS: configuration, paths, Java fallback, SDK validation, batch safety, decode UI, signing order, verified publication and cleanup.'
 } finally {
     $env:ANDROID_HOME = $oldHome
     $env:ANDROID_SDK_ROOT = $oldSdk
